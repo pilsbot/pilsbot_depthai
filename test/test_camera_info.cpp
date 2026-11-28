@@ -98,6 +98,19 @@ TEST(RawCameraInfo, equidistant_keeps_four_coefficients)
   expect_all_near(info.d, d);
 }
 
+TEST(RawCameraInfo, keeps_as_many_coefficients_as_distortion_coefficient_count)
+{
+  // oak_calibration.cpp warns about the coefficients beyond this count, so
+  // the warning and the truncation agree.
+  const std::vector<double> d(14, 0.01);
+  for (const auto model : {DistortionModel::kRationalPolynomial, DistortionModel::kEquidistant}) {
+    const auto info = pilsbot_oakd::raw_camera_info(colour_intrinsics(), model, d);
+    EXPECT_EQ(info.d.size(), pilsbot_oakd::distortion_coefficient_count(model));
+  }
+  EXPECT_EQ(pilsbot_oakd::distortion_coefficient_count(DistortionModel::kRationalPolynomial), 8u);
+  EXPECT_EQ(pilsbot_oakd::distortion_coefficient_count(DistortionModel::kEquidistant), 4u);
+}
+
 TEST(RawCameraInfo, too_few_coefficients_are_rejected)
 {
   EXPECT_THROW(

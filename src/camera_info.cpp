@@ -51,21 +51,23 @@ sensor_msgs::msg::CameraInfo pinhole(const Intrinsics & intrinsics)
 
 }  // namespace
 
+size_t distortion_coefficient_count(DistortionModel model)
+{
+  switch (model) {
+    case DistortionModel::kEquidistant:
+      return 4;
+    case DistortionModel::kRationalPolynomial:
+    default:
+      return 8;
+  }
+}
+
 sensor_msgs::msg::CameraInfo raw_camera_info(
   const Intrinsics & intrinsics, DistortionModel model, const std::vector<double> & coefficients)
 {
-  size_t count = 0;
-  std::string name;
-  switch (model) {
-    case DistortionModel::kRationalPolynomial:
-      count = 8;
-      name = "rational_polynomial";
-      break;
-    case DistortionModel::kEquidistant:
-      count = 4;
-      name = "equidistant";
-      break;
-  }
+  const size_t count = distortion_coefficient_count(model);
+  const std::string name =
+    model == DistortionModel::kEquidistant ? "equidistant" : "rational_polynomial";
   if (coefficients.size() < count) {
     throw std::invalid_argument(
             name + " needs " + std::to_string(count) + " distortion coefficients, got " +

@@ -22,6 +22,7 @@
 #define PILSBOT_OAKD__CAMERA_INFO_HPP_
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -50,6 +51,10 @@ enum class DistortionModel
   /// OpenCV fisheye k1,k2,k3,k4 (ROS "equidistant").
   kEquidistant,
 };
+
+/// Number of distortion coefficients CameraInfo carries for `model`
+/// (8 for rational_polynomial, 4 for equidistant).
+size_t distortion_coefficient_count(DistortionModel model);
 
 /// CameraInfo of an unrectified image: K, D, identity R, P = [K | 0].
 /// Extra coefficients beyond the model's count (depthai gives 14 for the

@@ -74,13 +74,11 @@ sensor_msgs::msg::CameraInfo raw_info(
   uint32_t height, std::vector<std::string> & warnings)
 {
   DistortionModel model = DistortionModel::kRationalPolynomial;
-  size_t kept = 8;
   switch (calib.getDistortionModel(socket)) {
     case dai::CameraModel::Perspective:
       break;
     case dai::CameraModel::Fisheye:
       model = DistortionModel::kEquidistant;
-      kept = 4;
       break;
     default:
       throw std::runtime_error(
@@ -88,6 +86,8 @@ sensor_msgs::msg::CameraInfo raw_info(
               ": camera model not expressible as sensor_msgs/CameraInfo");
   }
 
+  // raw_camera_info() keeps this many; warn about the rest.
+  const size_t kept = distortion_coefficient_count(model);
   const auto d_float = calib.getDistortionCoefficients(socket);
   const std::vector<double> d(d_float.begin(), d_float.end());
   for (size_t i = kept; i < d.size(); ++i) {
