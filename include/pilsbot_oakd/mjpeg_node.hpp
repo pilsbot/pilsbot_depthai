@@ -8,6 +8,7 @@
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/image.hpp"
 #include "sensor_msgs/msg/compressed_image.hpp"
+#include "sensor_msgs/msg/camera_info.hpp"
 #include "cv_bridge/cv_bridge.h"
 
 #include <atomic>
@@ -38,6 +39,11 @@ namespace pilsbot_oakd
         void left_callback(std::shared_ptr<dai::ADatatype> data);
         void right_callback(std::shared_ptr<dai::ADatatype> data);
         void depth_callback(std::shared_ptr<dai::ADatatype> data);
+        void read_camera_info();
+        void publish_camera_info(
+            const rclcpp::Publisher<sensor_msgs::msg::CameraInfo>::SharedPtr &pub,
+            const sensor_msgs::msg::CameraInfo &info,
+            const std_msgs::msg::Header &header);
 
         // DepthAI
         std::shared_ptr<dai::Device> device_;
@@ -65,6 +71,18 @@ namespace pilsbot_oakd
         rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr pub_left_compressed_;
         rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr pub_right_compressed_;
         rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pub_depth_;
+        rclcpp::Publisher<sensor_msgs::msg::CameraInfo>::SharedPtr pub_color_info_;
+        rclcpp::Publisher<sensor_msgs::msg::CameraInfo>::SharedPtr pub_left_info_;
+        rclcpp::Publisher<sensor_msgs::msg::CameraInfo>::SharedPtr pub_right_info_;
+        rclcpp::Publisher<sensor_msgs::msg::CameraInfo>::SharedPtr pub_depth_info_;
+
+        // CameraInfo from the OAK's factory calibration, without header.
+        // Written once in start_device() before the callbacks start.
+        bool have_camera_info_{false};
+        sensor_msgs::msg::CameraInfo color_info_;
+        sensor_msgs::msg::CameraInfo left_info_;
+        sensor_msgs::msg::CameraInfo right_info_;
+        sensor_msgs::msg::CameraInfo depth_info_;
 
         // Color camera parameters
         std::string color_resolution_;

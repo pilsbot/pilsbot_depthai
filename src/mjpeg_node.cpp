@@ -1,4 +1,6 @@
 #include "pilsbot_oakd/mjpeg_node.hpp"
+#include "pilsbot_oakd/camera_info.hpp"
+#include "pilsbot_oakd/oak_calibration.hpp"
 
 #include <chrono>
 #include <cstring>
@@ -76,6 +78,15 @@ namespace pilsbot_oakd
         pub_right_compressed_ = this->create_publisher<sensor_msgs::msg::CompressedImage>(
             "/camera/right/image_rect/compressed", rclcpp::QoS(10));
 
+        // camera_info beside each image topic, from the OAK's calibration.
+        // The colour one serves both image_raw and image_raw/compressed.
+        pub_color_info_ = this->create_publisher<sensor_msgs::msg::CameraInfo>(
+            "/camera/color/camera_info", rclcpp::QoS(10));
+        pub_left_info_ = this->create_publisher<sensor_msgs::msg::CameraInfo>(
+            "/camera/left/camera_info", rclcpp::QoS(10));
+        pub_right_info_ = this->create_publisher<sensor_msgs::msg::CameraInfo>(
+            "/camera/right/camera_info", rclcpp::QoS(10));
+
         // Conditionally created publishers
         if (enable_raw_decode_)
         {
@@ -86,6 +97,8 @@ namespace pilsbot_oakd
         {
             pub_depth_ = this->create_publisher<sensor_msgs::msg::Image>(
                 "/camera/stereo/depth", rclcpp::QoS(10));
+            pub_depth_info_ = this->create_publisher<sensor_msgs::msg::CameraInfo>(
+                "/camera/stereo/camera_info", rclcpp::QoS(10));
         }
 
         RCLCPP_INFO(this->get_logger(),
@@ -153,6 +166,10 @@ namespace pilsbot_oakd
         stereo->setSubpixel(subpixel_);
         stereo->initialConfig.setConfidenceThreshold(stereo_confidence_);
         stereo->setRectifyEdgeFillColor(0);
+        // depthai aligns depth to the rectified right camera by default. Align
+        // it to the rectified left one, so that it matches its frame_id
+        // (<tf_prefix>_left_camera_optical_frame) and /camera/stereo/camera_info.
+        stereo->setDepthAlign(dai::StereoDepthProperties::DepthAlign::RECTIFIED_LEFT);
 
         monoLeft->out.link(stereo->left);
         monoRight->out.link(stereo->right);
@@ -215,6 +232,9 @@ namespace pilsbot_oakd
             RCLCPP_ERROR(this->get_logger(), "Failed to create DepthAI device: %s", e.what());
             return;
         }
+
+        // Before the callbacks start: they read the CameraInfo templates.
+        read_camera_info();
 
         video_queue_ = device_->getOutputQueue("color_mjpeg", queue_size_, false);
         left_queue_ = device_->getOutputQueue("left_mjpeg", queue_size_, false);
@@ -283,6 +303,52 @@ namespace pilsbot_oakd
     #endif
     }
 
+    // --- CameraInfo from the factory calibration ---
+
+    void MJPEGNode::read_camera_info()
+    {
+        pilsbot_oakd::OakStreamSizes sizes;
+        sizes.color_width = static_cast<uint32_t>(color_width_);
+        sizes.color_height = static_cast<uint32_t>(color_height_);
+        sizes.mono_width = static_cast<uint32_t>(mono_width_);
+        sizes.mono_height = static_cast<uint32_t>(mono_height_);
+
+        try
+        {
+            const auto infos = pilsbot_oakd::oak_camera_info(device_->readCalibration(), sizes);
+            for (const auto &warning : infos.warnings)
+            {
+                RCLCPP_WARN(this->get_logger(), "Calibration: %s", warning.c_str());
+            }
+            color_info_ = infos.color;
+            left_info_ = infos.left;
+            right_info_ = infos.right;
+            depth_info_ = infos.depth;
+            have_camera_info_ = true;
+            RCLCPP_INFO(this->get_logger(),
+                "camera_info from the OAK calibration: color fx=%.1f, rectified fx=%.1f, baseline %.4f m",
+                color_info_.k[0], left_info_.k[0],
+                left_info_.k[0] > 0.0 ? -right_info_.p[3] / left_info_.k[0] : 0.0);
+        }
+        catch (const std::exception &e)
+        {
+            have_camera_info_ = false;
+            RCLCPP_ERROR(this->get_logger(),
+                "Could not read the OAK calibration, publishing no camera_info: %s", e.what());
+        }
+    }
+
+    void MJPEGNode::publish_camera_info(
+        const rclcpp::Publisher<sensor_msgs::msg::CameraInfo>::SharedPtr &pub,
+        const sensor_msgs::msg::CameraInfo &info,
+        const std_msgs::msg::Header &header)
+    {
+        if (have_camera_info_ && pub)
+        {
+            pub->publish(pilsbot_oakd::stamped(info, header));
+        }
+    }
+
     // --- Mono/depth callbacks (run on DepthAI internal thread) ---
 
     void MJPEGNode::left_callback(std::shared_ptr<dai::ADatatype> data)
@@ -296,6 +362,7 @@ namespace pilsbot_oakd
         msg.format = "jpeg";
         msg.data = frame->getData();
         pub_left_compressed_->publish(msg);
+        publish_camera_info(pub_left_info_, left_info_, msg.header);
     }
 
     void MJPEGNode::right_callback(std::shared_ptr<dai::ADatatype> data)
@@ -309,6 +376,7 @@ namespace pilsbot_oakd
         msg.format = "jpeg";
         msg.data = frame->getData();
         pub_right_compressed_->publish(msg);
+        publish_camera_info(pub_right_info_, right_info_, msg.header);
     }
 
     void MJPEGNode::depth_callback(std::shared_ptr<dai::ADatatype> data)
@@ -327,6 +395,7 @@ namespace pilsbot_oakd
         cv_img.image = depth_mat;
 
         pub_depth_->publish(*cv_img.toImageMsg());
+        publish_camera_info(pub_depth_info_, depth_info_, cv_img.header);
     }
 
     // --- GStreamer setup (only used when enable_raw_decode + use_gstreamer) ---
@@ -599,15 +668,20 @@ namespace pilsbot_oakd
 
                 const std::vector<uint8_t> buf = data->getData();
 
+                // One header per frame: compressed, raw and camera_info share it.
+                std_msgs::msg::Header header;
+                header.stamp = this->now();
+                header.frame_id = frame_id;
+
                 // Always publish compressed JPEG
                 {
                     sensor_msgs::msg::CompressedImage comp_msg;
-                    comp_msg.header.stamp = this->now();
-                    comp_msg.header.frame_id = frame_id;
+                    comp_msg.header = header;
                     comp_msg.format = "jpeg";
                     comp_msg.data = buf;
                     pub_compressed_->publish(comp_msg);
                 }
+                publish_camera_info(pub_color_info_, color_info_, header);
 
                 // Skip decode when raw output is not requested
                 if (!enable_raw_decode_)
@@ -707,8 +781,7 @@ namespace pilsbot_oakd
                 }
 
                 cv_bridge::CvImage out_cv;
-                out_cv.header.stamp = this->now();
-                out_cv.header.frame_id = frame_id;
+                out_cv.header = header;
                 out_cv.encoding = output_encoding_;
                 out_cv.image = mat;
                 pub_raw_->publish(*out_cv.toImageMsg());
