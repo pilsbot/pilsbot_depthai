@@ -8,7 +8,9 @@
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/image.hpp"
 #include "sensor_msgs/msg/compressed_image.hpp"
+#include "sensor_msgs/msg/camera_info.hpp"
 #include "cv_bridge/cv_bridge.h"
+#include "pilsbot_oakd/device_clock.hpp"
 
 #include <atomic>
 #include <thread>
@@ -38,6 +40,13 @@ namespace pilsbot_oakd
         void left_callback(std::shared_ptr<dai::ADatatype> data);
         void right_callback(std::shared_ptr<dai::ADatatype> data);
         void depth_callback(std::shared_ptr<dai::ADatatype> data);
+        void read_camera_info();
+        void sync_device_clock();
+        builtin_interfaces::msg::Time capture_stamp(const dai::ImgFrame &frame);
+        void publish_camera_info(
+            const rclcpp::Publisher<sensor_msgs::msg::CameraInfo>::SharedPtr &pub,
+            const sensor_msgs::msg::CameraInfo &info,
+            const std_msgs::msg::Header &header);
 
         // DepthAI
         std::shared_ptr<dai::Device> device_;
@@ -45,6 +54,10 @@ namespace pilsbot_oakd
         std::shared_ptr<dai::DataOutputQueue> left_queue_;
         std::shared_ptr<dai::DataOutputQueue> right_queue_;
         std::shared_ptr<dai::DataOutputQueue> depth_queue_;
+
+        // Capture time -> ROS stamp for every published frame. Created in
+        // start_device() before the callbacks start; synced in worker_loop().
+        std::unique_ptr<pilsbot_oakd::DeviceClock> device_clock_;
 
         // Worker thread (color stream)
         std::thread worker_;
@@ -65,6 +78,18 @@ namespace pilsbot_oakd
         rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr pub_left_compressed_;
         rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr pub_right_compressed_;
         rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pub_depth_;
+        rclcpp::Publisher<sensor_msgs::msg::CameraInfo>::SharedPtr pub_color_info_;
+        rclcpp::Publisher<sensor_msgs::msg::CameraInfo>::SharedPtr pub_left_info_;
+        rclcpp::Publisher<sensor_msgs::msg::CameraInfo>::SharedPtr pub_right_info_;
+        rclcpp::Publisher<sensor_msgs::msg::CameraInfo>::SharedPtr pub_depth_info_;
+
+        // CameraInfo from the OAK's factory calibration, without header.
+        // Written once in start_device() before the callbacks start.
+        bool have_camera_info_{false};
+        sensor_msgs::msg::CameraInfo color_info_;
+        sensor_msgs::msg::CameraInfo left_info_;
+        sensor_msgs::msg::CameraInfo right_info_;
+        sensor_msgs::msg::CameraInfo depth_info_;
 
         // Color camera parameters
         std::string color_resolution_;
