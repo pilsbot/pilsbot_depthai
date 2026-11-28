@@ -23,22 +23,49 @@
 namespace pilsbot_oakd
 {
 
-// Stub: the tests in test/test_device_clock.cpp come first.
+namespace
+{
+
+int64_t steady_ns(DeviceClock::SteadyTime t)
+{
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(t.time_since_epoch()).count();
+}
+
+int64_t offset(const rclcpp::Time & ros_now, DeviceClock::SteadyTime steady_now)
+{
+  return ros_now.nanoseconds() - steady_ns(steady_now);
+}
+
+}  // namespace
 
 DeviceClock::DeviceClock(
-  const rclcpp::Time &, SteadyTime, std::chrono::nanoseconds tolerance)
-: offset_ns_(0), tolerance_ns_(tolerance.count())
+  const rclcpp::Time & ros_now, SteadyTime steady_now, std::chrono::nanoseconds tolerance)
+: offset_ns_(offset(ros_now, steady_now)), tolerance_ns_(tolerance.count())
 {
 }
 
-bool DeviceClock::sync(const rclcpp::Time &, SteadyTime)
+bool DeviceClock::sync(const rclcpp::Time & ros_now, SteadyTime steady_now)
 {
-  return false;
+  const int64_t measured = offset(ros_now, steady_now);
+  const int64_t current = offset_ns_.load();
+  const int64_t moved = measured - current;
+  if (moved <= tolerance_ns_ && moved >= -tolerance_ns_) {
+    return false;
+  }
+  offset_ns_.store(measured);
+  return true;
 }
 
-builtin_interfaces::msg::Time DeviceClock::stamp(SteadyTime) const
+builtin_interfaces::msg::Time DeviceClock::stamp(SteadyTime capture) const
 {
-  return builtin_interfaces::msg::Time();
+  int64_t t = steady_ns(capture) + offset_ns_.load();
+  if (t < 0) {
+    t = 0;
+  }
+  builtin_interfaces::msg::Time out;
+  out.sec = static_cast<int32_t>(t / 1000000000LL);
+  out.nanosec = static_cast<uint32_t>(t % 1000000000LL);
+  return out;
 }
 
 }  // namespace pilsbot_oakd

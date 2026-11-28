@@ -10,6 +10,7 @@
 #include "sensor_msgs/msg/compressed_image.hpp"
 #include "sensor_msgs/msg/camera_info.hpp"
 #include "cv_bridge/cv_bridge.h"
+#include "pilsbot_oakd/device_clock.hpp"
 
 #include <atomic>
 #include <thread>
@@ -40,6 +41,8 @@ namespace pilsbot_oakd
         void right_callback(std::shared_ptr<dai::ADatatype> data);
         void depth_callback(std::shared_ptr<dai::ADatatype> data);
         void read_camera_info();
+        void sync_device_clock();
+        builtin_interfaces::msg::Time capture_stamp(const dai::ImgFrame &frame);
         void publish_camera_info(
             const rclcpp::Publisher<sensor_msgs::msg::CameraInfo>::SharedPtr &pub,
             const sensor_msgs::msg::CameraInfo &info,
@@ -51,6 +54,10 @@ namespace pilsbot_oakd
         std::shared_ptr<dai::DataOutputQueue> left_queue_;
         std::shared_ptr<dai::DataOutputQueue> right_queue_;
         std::shared_ptr<dai::DataOutputQueue> depth_queue_;
+
+        // Capture time -> ROS stamp for every published frame. Created in
+        // start_device() before the callbacks start; synced in worker_loop().
+        std::unique_ptr<pilsbot_oakd::DeviceClock> device_clock_;
 
         // Worker thread (color stream)
         std::thread worker_;

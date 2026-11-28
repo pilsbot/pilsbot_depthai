@@ -233,8 +233,11 @@ namespace pilsbot_oakd
             return;
         }
 
-        // Before the callbacks start: they read the CameraInfo templates.
+        // Before the callbacks start: they read the CameraInfo templates and
+        // stamp with the device clock.
         read_camera_info();
+        device_clock_ = std::make_unique<pilsbot_oakd::DeviceClock>(
+            this->now(), std::chrono::steady_clock::now());
 
         video_queue_ = device_->getOutputQueue("color_mjpeg", queue_size_, false);
         left_queue_ = device_->getOutputQueue("left_mjpeg", queue_size_, false);
@@ -349,7 +352,39 @@ namespace pilsbot_oakd
         }
     }
 
+    void MJPEGNode::sync_device_clock()
+    {
+        // Skip a reading that was interrupted between the two clocks; it
+        // would move the offset by the interruption.
+        const auto before = std::chrono::steady_clock::now();
+        const rclcpp::Time ros_now = this->now();
+        const auto after = std::chrono::steady_clock::now();
+        if (after - before > std::chrono::microseconds(100))
+            return;
+        if (device_clock_->sync(ros_now, before + (after - before) / 2))
+        {
+            RCLCPP_DEBUG(this->get_logger(), "ROS clock moved against the device clock; offset updated");
+        }
+    }
+
+    builtin_interfaces::msg::Time MJPEGNode::capture_stamp(const dai::ImgFrame &frame)
+    {
+        const auto capture = frame.getTimestamp();
+        if (capture.time_since_epoch().count() == 0)
+        {
+            // Not expected (the encoders pass the capture time on), but a
+            // frame without one must not be stamped at the steady clock's epoch.
+            RCLCPP_WARN_ONCE(this->get_logger(),
+                "Frame without capture timestamp; stamping such frames with the receive time");
+            return this->now();
+        }
+        return device_clock_->stamp(capture);
+    }
+
     // --- Mono/depth callbacks (run on DepthAI internal thread) ---
+    // Stamped with the capture time, so the left, right and depth images of
+    // one stereo frame get the same stamp although they arrive on different
+    // threads at different times.
 
     void MJPEGNode::left_callback(std::shared_ptr<dai::ADatatype> data)
     {
@@ -357,7 +392,7 @@ namespace pilsbot_oakd
         if (!frame) return;
 
         sensor_msgs::msg::CompressedImage msg;
-        msg.header.stamp = this->now();
+        msg.header.stamp = capture_stamp(*frame);
         msg.header.frame_id = tf_prefix_ + "_left_camera_optical_frame";
         msg.format = "jpeg";
         msg.data = frame->getData();
@@ -371,7 +406,7 @@ namespace pilsbot_oakd
         if (!frame) return;
 
         sensor_msgs::msg::CompressedImage msg;
-        msg.header.stamp = this->now();
+        msg.header.stamp = capture_stamp(*frame);
         msg.header.frame_id = tf_prefix_ + "_right_camera_optical_frame";
         msg.format = "jpeg";
         msg.data = frame->getData();
@@ -389,7 +424,7 @@ namespace pilsbot_oakd
         cv::Mat depth_mat(frame->getHeight(), frame->getWidth(), CV_16UC1, raw.data());
 
         cv_bridge::CvImage cv_img;
-        cv_img.header.stamp = this->now();
+        cv_img.header.stamp = capture_stamp(*frame);
         cv_img.header.frame_id = tf_prefix_ + "_left_camera_optical_frame";
         cv_img.encoding = sensor_msgs::image_encodings::TYPE_16UC1;
         cv_img.image = depth_mat;
@@ -668,9 +703,11 @@ namespace pilsbot_oakd
 
                 const std::vector<uint8_t> buf = data->getData();
 
-                // One header per frame: compressed, raw and camera_info share it.
+                // One header per frame: compressed, raw and camera_info share
+                // it, stamped with the capture time like the mono frames.
+                sync_device_clock();
                 std_msgs::msg::Header header;
-                header.stamp = this->now();
+                header.stamp = capture_stamp(*data);
                 header.frame_id = frame_id;
 
                 // Always publish compressed JPEG
