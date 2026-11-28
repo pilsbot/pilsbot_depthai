@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstring>
 #include <functional>
+#include <tuple>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/core.hpp>
@@ -318,7 +319,8 @@ namespace pilsbot_oakd
 
         try
         {
-            const auto infos = pilsbot_oakd::oak_camera_info(device_->readCalibration(), sizes);
+            const auto calib = device_->readCalibration();
+            const auto infos = pilsbot_oakd::oak_camera_info(calib, sizes);
             for (const auto &warning : infos.warnings)
             {
                 RCLCPP_WARN(this->get_logger(), "Calibration: %s", warning.c_str());
@@ -328,9 +330,17 @@ namespace pilsbot_oakd
             right_info_ = infos.right;
             depth_info_ = infos.depth;
             have_camera_info_ = true;
+            // The calibrated sizes show what the intrinsics were scaled and
+            // cropped from (hardware test, step 1).
+            const auto color_cal = calib.getDefaultIntrinsics(dai::CameraBoardSocket::CAM_A);
+            const auto mono_cal = calib.getDefaultIntrinsics(dai::CameraBoardSocket::CAM_C);
             RCLCPP_INFO(this->get_logger(),
-                "camera_info from the OAK calibration: color fx=%.1f, rectified fx=%.1f, baseline %.4f m",
-                color_info_.k[0], left_info_.k[0],
+                "camera_info from the OAK calibration: color %ux%u fx=%.1f cy=%.1f (calibrated at %dx%d), "
+                "rectified %ux%u fx=%.1f cy=%.1f (CAM_C calibrated at %dx%d), baseline %.4f m",
+                color_info_.width, color_info_.height, color_info_.k[0], color_info_.k[5],
+                std::get<1>(color_cal), std::get<2>(color_cal),
+                left_info_.width, left_info_.height, left_info_.k[0], left_info_.k[5],
+                std::get<1>(mono_cal), std::get<2>(mono_cal),
                 left_info_.k[0] > 0.0 ? -right_info_.p[3] / left_info_.k[0] : 0.0);
         }
         catch (const std::exception &e)
