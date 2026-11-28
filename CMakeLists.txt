@@ -97,10 +97,17 @@ target_include_directories(oak_camera_info PUBLIC
 target_link_libraries(oak_camera_info depthai::core)
 ament_target_dependencies(oak_camera_info sensor_msgs std_msgs)
 
+# depthai capture time -> ROS stamp; needs neither depthai nor a device.
+add_library(oak_device_clock STATIC src/device_clock.cpp)
+set_target_properties(oak_device_clock PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(oak_device_clock PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+ament_target_dependencies(oak_device_clock rclcpp)
+
 dai_add_node_ros2(rgb_stereo_node src/rgb_stereo_node.cpp)
 # dai_add_node_ros2(h265_node src/h265_node.cpp)
 dai_add_node_ros2(mjpeg_node src/mjpeg_node.cpp)
-target_link_libraries(mjpeg_node oak_camera_info)
+target_link_libraries(mjpeg_node oak_camera_info oak_device_clock)
 
 
 if(BUILD_TESTING)
@@ -118,6 +125,8 @@ if(BUILD_TESTING)
   target_link_libraries(test_camera_info oak_camera_info)
   ament_add_gtest(test_oak_calibration test/test_oak_calibration.cpp)
   target_link_libraries(test_oak_calibration oak_camera_info)
+  ament_add_gtest(test_device_clock test/test_device_clock.cpp)
+  target_link_libraries(test_device_clock oak_device_clock)
 endif()
 
 install(TARGETS
