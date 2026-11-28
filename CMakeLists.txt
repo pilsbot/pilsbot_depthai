@@ -18,9 +18,14 @@ endif()
 # find dependencies
 find_package(ament_cmake REQUIRED)
 
-# Try to find GStreamer (optional). If found we will compile with GStreamer support
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(GST REQUIRED gstreamer-1.0 gstreamer-app-1.0 QUIET)
+# GStreamer decodes the colour MJPEG on the robot (ADR 0004), so it is required
+# by default. -DWITH_GSTREAMER=OFF builds without it (cv::imdecode fallback),
+# e.g. on a desktop without the GStreamer dev packages.
+option(WITH_GSTREAMER "Build mjpeg_node with the GStreamer MJPEG decoder" ON)
+if(WITH_GSTREAMER)
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(GST REQUIRED gstreamer-1.0 gstreamer-app-1.0 QUIET)
+endif()
 if(GST_FOUND)
   message(STATUS "Found GStreamer: ${GST_VERSION}")
   add_compile_definitions(HAVE_GSTREAMER=1)
@@ -83,9 +88,19 @@ macro(dai_add_node_ros2 node_name node_src)
 
 endmacro()
 
+# Calibration -> CameraInfo. camera_info.cpp needs no depthai, oak_calibration.cpp
+# only depthai's CalibrationHandler; neither needs a device.
+add_library(oak_camera_info STATIC src/camera_info.cpp src/oak_calibration.cpp)
+set_target_properties(oak_camera_info PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(oak_camera_info PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+target_link_libraries(oak_camera_info depthai::core)
+ament_target_dependencies(oak_camera_info sensor_msgs std_msgs)
+
 dai_add_node_ros2(rgb_stereo_node src/rgb_stereo_node.cpp)
 # dai_add_node_ros2(h265_node src/h265_node.cpp)
 dai_add_node_ros2(mjpeg_node src/mjpeg_node.cpp)
+target_link_libraries(mjpeg_node oak_camera_info)
 
 
 if(BUILD_TESTING)
@@ -97,6 +112,12 @@ if(BUILD_TESTING)
   # uncomment the line when this package is not in a git repo
   #set(ament_cmake_cpplint_FOUND TRUE)
   ament_lint_auto_find_test_dependencies()
+
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_camera_info test/test_camera_info.cpp)
+  target_link_libraries(test_camera_info oak_camera_info)
+  ament_add_gtest(test_oak_calibration test/test_oak_calibration.cpp)
+  target_link_libraries(test_oak_calibration oak_camera_info)
 endif()
 
 install(TARGETS
